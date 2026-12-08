@@ -250,11 +250,15 @@ footer.bar { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   overflow-y: auto;
   padding: 20px 18px;
   border-radius: 16px;
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(0, 0, 0, 0.95);
   color: #fff;
   -webkit-overflow-scrolling: touch;
 }
 .sum-head { text-align: center; font-size: 18px; line-height: 1.7; color: #ddd; }
+.sum-help-btn { display: block; margin: 0 0 12px auto; padding: 6px 14px; font-size: 15px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); }
+.sum-help { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); font-size: 15px; line-height: 1.7; color: #ddd; }
+.sum-help p { margin: 0; }
+.sum-help p + p { margin-top: 8px; }
 .sum-head .sum-big { font-size: 34px; font-weight: 800; color: #fff; }
 .sum-reps { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sum-reps li {
