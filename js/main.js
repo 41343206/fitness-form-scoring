@@ -3,6 +3,7 @@ import { pickSide, sideJoints, worldJoints, viewAngle, weight3D, blendMeasures, 
 import { RepCounter, HoldTracker } from './rep-counter.js';
 import { EXERCISES, repThresholds } from './exercises.js';
 import { scoreRep, summarize, repSequence } from './scoring.js';
+import { GOALS, MINUTES, buildPlan, planSteps, sessionSummary, adjustLevels, isHold } from './plan.js';
 
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
@@ -53,40 +54,61 @@ let results = []; // 這一組每一下的評分
 let templates = []; // DTW 比對用的標準動作
 let recording = null; // 錄製標準動作時的暫存：{ reps: [] }
 
+// 訓練菜單（試用）：{ plan, steps, index, records, restEnd, spoken }；單練一個動作時是 null
+let menu = null;
+let restTimer = null;
+let holdIssueMs = {}; // 棒式：每種提醒出現的時間（毫秒），給菜單總結用
+let holdLastAt = null;
+let menuReport = null; // 最近一次菜單的總結（今日總結頁）
+
 // ---------- 頁面切換 ----------
 
 function route() {
   const id = location.hash.slice(1);
   if (EXERCISES[id]) showWorkout(id);
+  else if (id === 'menu') showMenuSetup();
+  else if (id === 'menu-run') {
+    if (!menu) location.hash = 'menu'; // 重新整理後菜單已經不在了，回到選菜單
+  } else if (id === 'menu-report' && menuReport) showMenuReport();
   else showSelect();
+}
+
+const PAGES = ['select', 'workout', 'menu', 'menu-report'];
+function showPage(name) {
+  for (const p of PAGES) $(`page-${p}`).hidden = p !== name;
 }
 
 function showSelect() {
   stopAll();
+  menu = null;
   exerciseId = null;
-  $('page-workout').hidden = true;
-  $('page-select').hidden = false;
+  showPage('select');
 }
 
 function showWorkout(id) {
+  if (exerciseId !== id) stopAll();
+  menu = null;
+  setupExercise(id);
+  showPage('workout');
+}
+
+// 換到某個動作：更新畫面上的名稱、提示與模板（鏡頭不用重開，菜單換動作時也用這個）
+function setupExercise(id) {
   const ex = EXERCISES[id];
-  if (exerciseId !== id) {
-    stopAll();
-    exerciseId = id;
-  }
+  exerciseId = id;
   $('workout-title').textContent = ex.name;
   $('key-label').textContent = ex.keyLabel;
   // 棒式：大數字是「姿勢正確的秒數」，另一欄是正確比例；不用錄標準動作
   const isHold = ex.mode === 'hold';
   $('count-unit').textContent = isHold ? '秒' : '下';
   $('last-label').textContent = isHold ? '正確比例' : '上一下';
-  $('record').hidden = isHold;
+  $('record').hidden = isHold || !!menu;
   $('tips').innerHTML = ex.tips.map((t) => `<li>${t}</li>`).join('');
   templates = loadTemplates(id);
   updateRecordButton();
   resetCounter();
-  $('page-select').hidden = true;
-  $('page-workout').hidden = false;
+  const step = menuStep();
+  $('plan-step').textContent = step ? `菜單 ${menu.index + 1}/${menu.steps.length} · 第 ${step.set}/${step.sets} 組` : '';
 }
 
 // ---------- 模型與鏡頭 ----------
@@ -190,6 +212,7 @@ async function openSource(source) {
 
 function stopAll() {
   phase = 'idle';
+  stopRest();
   stopStream();
   releaseScreen();
   if (rafId !== null) cancelAnimationFrame(rafId);
@@ -235,6 +258,10 @@ function resetCounter() {
   $('last-score').textContent = '–';
   delete $('last-score').dataset.standard;
   results = [];
+  holdIssueMs = {};
+  holdLastAt = null;
+  const step = menuStep();
+  $('count-target').textContent = step ? `/${step.target}` : '';
   $('key-angle').textContent = '–';
   $('extra').innerHTML = '';
 }
@@ -249,7 +276,8 @@ function startSet() {
   lastGuide = { text: '', at: 0 };
   showCenter('');
   hideSummary();
-  setGoButton('結束');
+  stopRest();
+  setGoButton(menu ? '結束這組' : '結束');
 }
 
 function finishSet() {
@@ -260,6 +288,10 @@ function finishSet() {
   stopRecording();
   readyTimer.reset();
   showCenter('');
+  if (menu) {
+    finishMenuSet();
+    return;
+  }
   if (EXERCISES[exerciseId].mode === 'hold') {
     const total = Math.round(hold.totalMs / 1000), good = Math.round(hold.goodMs / 1000);
     showSummary([`維持 ${total} 秒`, `姿勢正確 ${good} 秒（${hold.percent()}%）`], []);
@@ -329,7 +361,7 @@ function hideSummary() {
 function setGoButton(label) {
   const btn = $('go');
   btn.textContent = label;
-  btn.classList.toggle('stop', label === '結束');
+  btn.classList.toggle('stop', label.startsWith('結束'));
 }
 
 // ---------- 每一幀 ----------
@@ -389,7 +421,8 @@ function handleResult(result, now) {
 
   if (phase === 'done') {
     // 看完結果再走回框內擺好預備姿勢，就自動開始下一組
-    const posed = !fromFile && inBox && ex.ready(m);
+    // 菜單進行中不自動開始（在休息倒數，時間到才換下一組）
+    const posed = !fromFile && !menu && inBox && ex.ready(m);
     drawBox(box, posed ? 'good' : 'idle');
     if (lms) drawSkeleton(lms, side);
     if (readyTimer.update(posed, now)) startSet();
@@ -427,7 +460,10 @@ function handleResult(result, now) {
   if (!inBox) drawArrow(box, place);
   setFrameState(ok ? 'active' : 'bad');
 
-  if (!ok) hold.skip(now); // 不在定位的時間不算進棒式
+  if (!ok) {
+    hold.skip(now); // 不在定位的時間不算進棒式
+    holdLastAt = null;
+  }
   if (invalidPauseTimer.update(!ok, now)) {
     counter.cancel();
     // 做完離開框（走去拿手機）超過 3 秒：自動結束並唸出總結，不用走回去按「結束」
@@ -469,19 +505,27 @@ function handleHold(ex, m, now) {
   const secs = Math.floor(hold.goodMs / 1000);
   $('count').textContent = String(secs);
   $('last-score').textContent = `${hold.percent()}%`;
+  const dt = holdLastAt === null ? 0 : Math.min(250, now - holdLastAt);
+  holdLastAt = now;
   if (good) {
     holdBadSince = null;
   } else {
     if (holdBadSince === null) holdBadSince = now;
     const text = ex.holdFeedback(m);
+    holdIssueMs[text] = (holdIssueMs[text] ?? 0) + dt;
     showHint(text);
     if (now - holdBadSince >= HOLD_FEEDBACK_MS && now - holdLastFeedback >= HOLD_FEEDBACK_GAP_MS) {
       speak(text);
       holdLastFeedback = now;
     }
   }
+  const step = menuStep();
+  if (step && secs >= step.target) {
+    finishSet(); // 菜單：維持到目標秒數自動結束
+    return;
+  }
   if (secs >= holdNextAnnounce) {
-    speak(`${secs} 秒`);
+    speak(step ? `${secs} 秒，還有 ${step.target - secs} 秒` : `${secs} 秒`);
     holdNextAnnounce += HOLD_ANNOUNCE_S;
   }
 }
@@ -543,6 +587,11 @@ function onRep(rep, now) {
   results.push({ ...result, index: rep.index });
   $('last-score').textContent = `${result.score} 分`;
   $('last-score').dataset.standard = result.standard ? 'yes' : 'no';
+  const step = menuStep();
+  if (step && rep.index >= step.target) {
+    finishSet(); // 菜單：做滿目標次數自動結束，接著休息
+    return;
+  }
   speak(result.feedback ? `${rep.index}，${result.feedback.feedback}` : String(rep.index));
   window.__results = results;
 }
@@ -793,7 +842,7 @@ document.querySelectorAll('.card').forEach((card) =>
 );
 $('back').addEventListener('click', () => {
   exitFullscreen();
-  location.hash = '';
+  location.hash = menu ? 'menu' : '';
 });
 $('open-camera').addEventListener('click', () => {
   enterFullscreen();
@@ -806,6 +855,11 @@ $('file').addEventListener('change', (e) => {
   e.target.value = '';
 });
 $('go').addEventListener('click', () => {
+  if (menu && phase === 'done') {
+    if (menu.index < menu.steps.length - 1) nextMenuStep();
+    else finishMenu();
+    return;
+  }
   if (phase === 'done') {
     startSet();
     if (fromFile) {
@@ -848,8 +902,268 @@ loadModel().catch((err) => {
   console.error(err);
   $('model-status').textContent = `模型載入失敗：${err.message}`;
 });
-route();
 $('voice').addEventListener('change', () => {
   speechUnlocked = false;
   unlockSpeech();
 });
+
+// ---------- 訓練菜單（試用） ----------
+
+const MENU_PREFS = 'menu-prefs';
+const MENU_LEVELS = 'menu-levels';
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const unitOf = (id) => (isHold(id) ? '秒' : '下');
+
+function readJSON(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v && typeof v === 'object' ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJSON(key, v) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch (err) {
+    console.warn('無法儲存', key, err);
+  }
+}
+
+let prefs = readJSON(MENU_PREFS, {});
+if (!GOALS[prefs.goal]) prefs.goal = 'beginner';
+if (!MINUTES.includes(prefs.minutes)) prefs.minutes = 10;
+
+function menuStep() {
+  return menu ? menu.steps[menu.index] : null;
+}
+
+function showMenuSetup() {
+  stopAll();
+  menu = null;
+  exerciseId = null;
+  renderMenuSetup();
+  showPage('menu');
+}
+
+function renderMenuSetup() {
+  $('goal-options').innerHTML = Object.entries(GOALS)
+    .map(([id, g]) => `<button data-goal="${id}" aria-pressed="${id === prefs.goal}">${g.label}</button>`)
+    .join('');
+  $('time-options').innerHTML = MINUTES.map((m) => `<button data-min="${m}" aria-pressed="${m === prefs.minutes}">${m} 分鐘</button>`).join('');
+  $('goal-desc').textContent = GOALS[prefs.goal].desc;
+  const levels = readJSON(MENU_LEVELS, {});
+  const plan = buildPlan(prefs.goal, prefs.minutes, levels);
+  $('menu-preview').innerHTML = plan.blocks
+    .map((b) => {
+      const ex = EXERCISES[b.id];
+      const lv = levels[b.id] ?? 0;
+      const adj = lv ? ` <span class="adj${lv < 0 ? ' down' : ''}">${lv > 0 ? '已依分數加量' : '已依分數減量'}</span>` : '';
+      return `<li><img src="img/${b.id}.jpg" alt=""><span><b>${ex.name}</b><small>${ex.orientation === 'landscape' ? '手機橫放' : '手機直放'}${adj}</small></span><span class="amount">${b.sets} 組 × ${b.target} ${unitOf(b.id)}</span></li>`;
+    })
+    .join('');
+  const sets = plan.blocks.reduce((n, b) => n + b.sets, 0);
+  $('menu-meta').textContent = `共 ${sets} 組，組間休息 ${plan.rest} 秒，大約 ${Math.round(plan.seconds / 60)} 分鐘`;
+  $('reset-levels').hidden = !Object.values(levels).some((v) => v);
+}
+
+// 開始菜單：在點擊事件裡直接開鏡頭，iOS 才會允許
+function startMenu() {
+  const plan = buildPlan(prefs.goal, prefs.minutes, readJSON(MENU_LEVELS, {}));
+  stopAll();
+  menu = { plan, steps: planSteps(plan), index: 0, records: [], restEnd: 0, spoken: null };
+  setupExercise(menu.steps[0].id);
+  showPage('workout');
+  location.hash = 'menu-run';
+  openSource('camera').then(() => {
+    if (menu && phase === 'ready') announceStep();
+  });
+}
+
+function announceStep() {
+  const step = menuStep();
+  const ex = EXERCISES[step.id];
+  flashCenter(`${ex.name}\n第 ${step.set}/${step.sets} 組 · ${step.target} ${unitOf(step.id)}`, 2000, true);
+  speak(`${ex.name}，第 ${step.set} 組，目標 ${step.target} ${unitOf(step.id)}。${ex.readyHint}`);
+}
+
+// 一組做完（做滿目標、按「結束這組」或離開框太久）：記下來，顯示結果和休息倒數
+function finishMenuSet() {
+  const step = menuStep();
+  const ex = EXERCISES[exerciseId];
+  let rec, lines;
+  if (ex.mode === 'hold') {
+    const issues = {};
+    for (const [t, ms] of Object.entries(holdIssueMs)) if (ms >= 1000) issues[t] = Math.round(ms / 1000);
+    const good = Math.floor(hold.goodMs / 1000);
+    rec = { id: exerciseId, target: step.target, done: good, percent: hold.percent(), scores: [], issues };
+    lines = [`維持 ${good}/${step.target} 秒`, `姿勢正確比例 ${hold.percent()}%`];
+    showSummary(lines, []);
+  } else {
+    const issues = {};
+    for (const r of results) if (r.feedback) issues[r.feedback.feedback] = (issues[r.feedback.feedback] ?? 0) + 1;
+    const sum = summarize(results);
+    rec = { id: exerciseId, target: step.target, done: counter.count, scores: results.map((r) => r.score), standard: sum.standard, issues };
+    lines = [`完成 ${counter.count}/${step.target} 下`];
+    if (sum.count) lines.push(`標準 ${sum.standard} 下 · 不標準 ${sum.nonStandard} 下`);
+    if (sum.avg !== null) lines.push(`平均 ${sum.avg} 分`);
+    if (sum.issues.length) lines.push(`扣分原因：${sum.issues.map((i) => `${i.label} ${i.times} 次`).join('、')}`);
+    showSummary(lines, results);
+  }
+  menu.records.push(rec);
+
+  let say = lines[0].replace(/(\d+)\/(\d+)/, '$1');
+  if (rec.scores.length) say += `，平均 ${Math.round(rec.scores.reduce((a, b) => a + b, 0) / rec.scores.length)} 分`;
+  const last = menu.index >= menu.steps.length - 1;
+  const box = document.createElement('div');
+  box.className = 'rest-box';
+  if (last) {
+    box.innerHTML = `<div class="rest-num">完成</div><div class="rest-last">今天的菜單全部做完了</div><button class="primary" type="button">看今日總結</button>`;
+    box.querySelector('button').addEventListener('click', finishMenu);
+    setGoButton('看今日總結');
+    speak(`${say}。今天的菜單全部完成，請到手機看今日總結`);
+  } else {
+    const next = menu.steps[menu.index + 1];
+    const nex = EXERCISES[next.id];
+    const turn = nex.orientation !== ex.orientation ? (nex.orientation === 'landscape' ? '下一個要把手機橫放' : '下一個要把手機直放') : '';
+    box.innerHTML =
+      `<div class="rest-label">休息</div><div class="rest-num" id="rest-num">${step.rest}</div>` +
+      `<div class="rest-next">下一個：<b>${nex.name}</b>　第 ${next.set}/${next.sets} 組 · ${next.target} ${unitOf(next.id)}</div>` +
+      (turn ? `<div class="rest-turn">${turn}</div>` : '');
+    setGoButton('跳過休息');
+    speak(`${say}。休息 ${step.rest} 秒，下一個是${nex.name}第 ${next.set} 組${turn ? `，${turn}` : ''}`);
+    startRest(step.rest);
+  }
+  $('summary').prepend(box);
+  $('summary').scrollTop = 0;
+}
+
+function startRest(seconds) {
+  stopRest();
+  menu.restEnd = performance.now() + seconds * 1000;
+  menu.spoken = null;
+  restTimer = setInterval(tickRest, 200);
+}
+
+function stopRest() {
+  if (restTimer !== null) clearInterval(restTimer);
+  restTimer = null;
+}
+
+function tickRest() {
+  if (!menu) return stopRest();
+  const left = Math.max(0, Math.ceil((menu.restEnd - performance.now()) / 1000));
+  const el = $('rest-num');
+  if (el) el.textContent = String(left);
+  if (left !== menu.spoken) {
+    if (left === 10) speak('還有 10 秒');
+    else if (left >= 1 && left <= 3) speak(String(left));
+    menu.spoken = left;
+  }
+  if (left <= 0) nextMenuStep();
+}
+
+// 休息結束（或按「跳過休息」）：換到下一組，鏡頭繼續開著
+function nextMenuStep() {
+  stopRest();
+  const prevId = exerciseId;
+  menu.index += 1;
+  const step = menuStep();
+  setupExercise(step.id);
+  startSet();
+  if (fromFile) {
+    video.currentTime = 0;
+    video.play();
+  }
+  if (step.id !== prevId) checkOrientation();
+  announceStep();
+}
+
+// 全部做完：算總結、依分數調整下次的量，到今日總結頁
+function finishMenu() {
+  if (!menu) return;
+  const levelsBefore = readJSON(MENU_LEVELS, {});
+  const { levels, changes } = adjustLevels(menu.records, levelsBefore);
+  writeJSON(MENU_LEVELS, levels);
+  menuReport = {
+    plan: menu.plan,
+    records: menu.records,
+    summary: sessionSummary(menu.records, menu.steps.length),
+    changes,
+    levels,
+  };
+  stopAll();
+  menu = null;
+  exerciseId = null;
+  exitFullscreen();
+  location.hash = 'menu-report';
+  showMenuReport();
+}
+
+function showMenuReport() {
+  const r = menuReport;
+  const s = r.summary;
+  const byId = {};
+  for (const rec of r.records) (byId[rec.id] ??= []).push(rec);
+  const exRows = Object.entries(byId)
+    .map(([id, recs]) => {
+      const done = recs.reduce((n, x) => n + x.done, 0);
+      const target = recs.reduce((n, x) => n + x.target, 0);
+      const ss = recs.flatMap((x) => x.scores);
+      const extra = ss.length ? ` · 平均 ${Math.round(ss.reduce((a, b) => a + b, 0) / ss.length)} 分` : isHold(id) ? ` · 正確比例 ${Math.round(recs.reduce((n, x) => n + x.percent, 0) / recs.length)}%` : '';
+      return `<li><span>${EXERCISES[id].name}　${recs.length} 組</span><span>${done}/${target} ${unitOf(id)}${extra}</span></li>`;
+    })
+    .join('');
+  const issueRows = s.issues.length
+    ? s.issues.map((i) => `<li><span>${EXERCISES[i.id].name}：${esc(i.text)}</span><span>${i.n} ${i.unit}</span></li>`).join('')
+    : '<li><span>沒有明顯的錯誤，動作都很標準</span><span></span></li>';
+  const changeRows = r.changes
+    .map((c) => {
+      const next = buildPlan(r.plan.goal, r.plan.minutes, r.levels).blocks.find((b) => b.id === c.id);
+      const what = c.delta > 0 ? `<span class="up">加量，每組 ${next.target} ${c.unit}</span>` : c.delta < 0 ? `<span class="down">減量，每組 ${next.target} ${c.unit}</span>` : `<span>維持 ${next.target} ${c.unit}</span>`;
+      return `<li><span>${EXERCISES[c.id].name}</span>${what}</li>`;
+    })
+    .join('');
+  $('menu-report').innerHTML =
+    `<p class="menu-hint">${GOALS[r.plan.goal].label} · ${r.plan.minutes} 分鐘，做了 ${s.sets}/${s.planned} 組</p>` +
+    `<div class="report-stats"><div class="stat"><b>${s.completion}%</b><span>完成度</span></div><div class="stat"><b>${s.avg ?? '–'}</b><span>平均分數</span></div></div>` +
+    `<h3 class="report-h">最常出錯的地方</h3><ul class="report-list">${issueRows}</ul>` +
+    `<h3 class="report-h">各動作</h3><ul class="report-list">${exRows}</ul>` +
+    `<h3 class="report-h">下次的菜單</h3><ul class="report-list">${changeRows}</ul>` +
+    `<p class="menu-hint">每組做滿而且大多標準就加量，明顯做不完或標準的不到一半就減量。調整只存在這支手機的瀏覽器裡。</p>` +
+    `<div class="report-actions"><button id="report-again" class="primary">再排一次菜單</button><button id="report-home">回首頁</button></div>`;
+  $('report-again').addEventListener('click', () => (location.hash = 'menu'));
+  $('report-home').addEventListener('click', () => (location.hash = ''));
+  showPage('menu-report');
+  $('menu-report').scrollTop = 0;
+}
+
+$('open-menu').addEventListener('click', () => (location.hash = 'menu'));
+$('menu-back').addEventListener('click', () => (location.hash = ''));
+$('report-back').addEventListener('click', () => (location.hash = ''));
+$('goal-options').addEventListener('click', (e) => {
+  const g = e.target.closest('button')?.dataset.goal;
+  if (!g) return;
+  prefs.goal = g;
+  writeJSON(MENU_PREFS, prefs);
+  renderMenuSetup();
+});
+$('time-options').addEventListener('click', (e) => {
+  const m = Number(e.target.closest('button')?.dataset.min);
+  if (!m) return;
+  prefs.minutes = m;
+  writeJSON(MENU_PREFS, prefs);
+  renderMenuSetup();
+});
+$('reset-levels').addEventListener('click', () => {
+  writeJSON(MENU_LEVELS, {});
+  renderMenuSetup();
+});
+$('start-menu').addEventListener('click', () => {
+  enterFullscreen();
+  unlockSpeech();
+  startMenu();
+});
+
+// 最後才依網址顯示頁面（上面的菜單設定要先初始化）
+route();
