@@ -292,11 +292,30 @@ function showSummary(lines, reps) {
   const head = `<div class="sum-head">${lines.map((l, i) => `<div class="${i === 0 ? 'sum-big' : ''}">${esc(l)}</div>`).join('')}</div>`;
   const rows = reps.map((r) => {
     const lost = r.parts.filter((p) => p.fraction < 1).map((p) => `${p.label} −${Math.round(p.weight * (1 - p.fraction))}`);
-    if (r.dtwScore !== null) lost.push(`動作曲線 ${r.dtwScore} 分`);
+    if (r.dtwScore !== null) lost.push(`動作流暢度 ${r.dtwScore} 分`);
     return `<li class="${r.standard ? 'ok' : 'ng'}"><span class="sum-idx">第 ${r.index} 下</span><b>${r.score} 分</b><span class="sum-tag">${r.standard ? '標準' : '不標準'}</span><span class="sum-detail">${esc(lost.join(' · ') || '沒有扣分')}</span></li>`;
   }).join('');
+  // 上方的「分數怎麼看？」按鈕：點了展開說明（只有計次的動作有每一下的分數）
+  const help = rows
+    ? `<button type="button" class="sum-help-btn" aria-expanded="false">分數怎麼看？</button>` +
+      `<div class="sum-help" hidden>` +
+      `<p><b>分數</b>主要看關節角度：蹲得夠不夠深、身體有沒有打直、速度會不會太快，哪一項沒做好就扣那一項的分。</p>` +
+      `<p><b>動作流暢度</b>是把你這一下從開始到結束的角度變化畫成一條曲線，和標準動作的曲線比對，看兩條線像不像。` +
+      `角度都到位了，但動作太急、中間卡一下或起伏不順，流暢度就會比較低。</p>` +
+      `<p>總分以角度為主，流暢度為輔。分數夠高、而且沒有任何一項明顯沒做好，才算「標準」。</p>` +
+      `</div>`
+    : '';
   const el = $('summary');
-  el.innerHTML = head + (rows ? `<ol class="sum-reps">${rows}</ol>` : '');
+  el.innerHTML = help + head + (rows ? `<ol class="sum-reps">${rows}</ol>` : '');
+  const btn = el.querySelector('.sum-help-btn');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const box = el.querySelector('.sum-help');
+      box.hidden = !box.hidden;
+      btn.setAttribute('aria-expanded', String(!box.hidden));
+      btn.textContent = box.hidden ? '分數怎麼看？' : '收起說明';
+    });
+  }
   el.scrollTop = 0;
   el.hidden = false;
 }
