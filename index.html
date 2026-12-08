@@ -13,6 +13,12 @@
     <header class="select-header">
       <h1>健身動作評分</h1>
     </header>
+    <button id="open-menu" class="menu-entry">
+      <span class="menu-entry-tag">試用</span>
+      <span class="menu-entry-title">今日訓練菜單</span>
+      <span class="menu-entry-desc">選目標和時間，自動排好動作、組數和休息，一項一項帶你做</span>
+    </button>
+    <h2 class="section-title">或單練一個動作</h2>
     <div class="cards">
       <button class="card" data-exercise="squat">
         <span class="card-media">
@@ -55,7 +61,7 @@
   <section id="page-workout" class="page" hidden>
     <header class="bar">
       <button id="back" class="icon-btn" aria-label="返回">←</button>
-      <h2 id="workout-title">深蹲</h2>
+      <div class="bar-title"><h2 id="workout-title">深蹲</h2><span id="plan-step" class="plan-step"></span></div>
       <button id="flip" class="icon-btn" aria-label="切換前後鏡頭">⟲</button>
     </header>
 
@@ -64,7 +70,7 @@
       <canvas id="overlay"></canvas>
 
       <div id="hud">
-        <div class="count"><span id="count">0</span><small id="count-unit">下</small></div>
+        <div class="count"><span id="count">0</span><small id="count-target"></small><small id="count-unit">下</small></div>
         <div class="metrics">
           <div><span id="key-label">膝角</span><b id="key-angle">–</b></div>
           <div id="extra"></div>
@@ -94,6 +100,40 @@
       <button id="go" class="primary" disabled>結束</button>
       <button id="record" class="small-btn" disabled>錄標準動作</button>
     </footer>
+  </section>
+
+  <!-- 訓練菜單：選目標與時間 -->
+  <section id="page-menu" class="page" hidden>
+    <header class="bar">
+      <button id="menu-back" class="icon-btn" aria-label="回首頁">←</button>
+      <h2>今日訓練菜單</h2>
+      <span class="bar-spacer"></span>
+    </header>
+    <main class="menu-body">
+      <h3 class="menu-q">今天的目標</h3>
+      <div id="goal-options" class="seg"></div>
+      <p id="goal-desc" class="menu-hint"></p>
+      <h3 class="menu-q">有多少時間</h3>
+      <div id="time-options" class="seg"></div>
+      <h3 class="menu-q">菜單</h3>
+      <ol id="menu-preview" class="menu-preview"></ol>
+      <p id="menu-meta" class="menu-hint"></p>
+      <p class="menu-hint">先做手機直放的動作，再做橫放的，中間只要轉一次手機。每組做滿目標會自動結束並開始休息倒數。</p>
+      <button id="reset-levels" class="link-btn" hidden>把調整過的量恢復成預設</button>
+    </main>
+    <footer class="plan-bar">
+      <button id="start-menu" class="primary">開始訓練</button>
+    </footer>
+  </section>
+
+  <!-- 訓練菜單：今日總結 -->
+  <section id="page-menu-report" class="page" hidden>
+    <header class="bar">
+      <button id="report-back" class="icon-btn" aria-label="回首頁">←</button>
+      <h2>今日訓練總結</h2>
+      <span class="bar-spacer"></span>
+    </header>
+    <main id="menu-report" class="menu-body"></main>
   </section>
 
   <script type="module" src="js/main.js"></script>
