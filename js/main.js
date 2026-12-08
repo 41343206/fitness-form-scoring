@@ -269,7 +269,7 @@ function finishSet() {
     const lines = [`完成 ${counter.count} 下`];
     if (sum.count) lines.push(`標準 ${sum.standard} 下 · 不標準 ${sum.nonStandard} 下`);
     if (sum.avg !== null) lines.push(`平均 ${sum.avg} 分`);
-    if (sum.issues.length) lines.push(`不標準原因：${sum.issues.map((i) => `${i.label} ${i.times}`).join('、')}`);
+    if (sum.issues.length) lines.push(`扣分原因：${sum.issues.map((i) => `${i.label} ${i.times} 次`).join('、')}`);
     if (sum.topIssue) lines.push(`建議：${sum.topIssue.feedback}`);
     showSummary(lines, results);
     // 人離手機有段距離，用語音唸出重點
@@ -291,7 +291,10 @@ function showSummary(lines, reps) {
   const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   const head = `<div class="sum-head">${lines.map((l, i) => `<div class="${i === 0 ? 'sum-big' : ''}">${esc(l)}</div>`).join('')}</div>`;
   const rows = reps.map((r) => {
-    const lost = r.parts.filter((p) => p.fraction < 1).map((p) => `${p.label} −${Math.round(p.weight * (1 - p.fraction))}`);
+    const lost = r.parts
+      .map((p) => ({ label: p.label, pts: Math.round(p.weight * (1 - p.fraction)) }))
+      .filter((p) => p.pts > 0) // 扣不到 1 分的不列，避免出現「深度 −0」
+      .map((p) => `${p.label} −${p.pts}`);
     if (r.dtwScore !== null) lost.push(`動作流暢度 ${r.dtwScore} 分`);
     return `<li class="${r.standard ? 'ok' : 'ng'}"><span class="sum-idx">第 ${r.index} 下</span><b>${r.score} 分</b><span class="sum-tag">${r.standard ? '標準' : '不標準'}</span><span class="sum-detail">${esc(lost.join(' · ') || '沒有扣分')}</span></li>`;
   }).join('');
