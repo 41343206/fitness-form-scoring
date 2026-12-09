@@ -298,9 +298,9 @@ function showSummary(lines, reps) {
     if (r.dtwScore !== null) lost.push(`動作流暢度 ${r.dtwScore} 分`);
     return `<li class="${r.standard ? 'ok' : 'ng'}"><span class="sum-idx">第 ${r.index} 下</span><b>${r.score} 分</b><span class="sum-tag">${r.standard ? '標準' : '不標準'}</span><span class="sum-detail">${esc(lost.join(' · ') || '沒有扣分')}</span></li>`;
   }).join('');
-  // 上方的「分數怎麼看？」按鈕：點了展開說明（只有計次的動作有每一下的分數）
+  // 上方的「分數說明」按鈕：點了展開說明（只有計次的動作有每一下的分數）
   const help = rows
-    ? `<button type="button" class="sum-help-btn" aria-expanded="false">分數怎麼看？</button>` +
+    ? `<button type="button" class="sum-help-btn" aria-expanded="false">分數說明</button>` +
       `<div class="sum-help" hidden>` +
       `<p><b>分數</b>：依各關節角度（深度、身體姿勢、下降速度）是否達到標準範圍評分，未達標的項目會列出扣分。</p>` +
       `<p><b>動作流暢度</b>：將本次動作的角度變化曲線與標準動作比對，反映節奏與穩定度；動作過快、停頓或起伏不均時會降低。</p>` +
@@ -315,7 +315,7 @@ function showSummary(lines, reps) {
       const box = el.querySelector('.sum-help');
       box.hidden = !box.hidden;
       btn.setAttribute('aria-expanded', String(!box.hidden));
-      btn.textContent = box.hidden ? '分數怎麼看？' : '收起說明';
+      btn.textContent = box.hidden ? '分數說明' : '收起說明';
     });
   }
   el.scrollTop = 0;
