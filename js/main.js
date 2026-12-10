@@ -22,6 +22,9 @@ const $ = (id) => document.getElementById(id);
 const video = $('video');
 const canvas = $('overlay');
 const ctx = canvas.getContext('2d');
+// 鏡頭畫面自己畫在 canvas 上，保證和骨架用同一個座標，不受各瀏覽器 <video> 縮放方式影響
+const frame = $('frame');
+const frameCtx = frame.getContext('2d');
 
 let landmarkerPromise = null;
 let landmarker = null;
@@ -125,6 +128,7 @@ async function startCamera() {
   });
   video.srcObject = stream;
   video.classList.toggle('mirror', facingMode === 'user');
+  frame.classList.toggle('mirror', facingMode === 'user');
   canvas.classList.toggle('mirror', facingMode === 'user');
   await video.play();
 }
@@ -169,6 +173,7 @@ async function openSource(source) {
       video.srcObject = null;
       video.src = URL.createObjectURL(source);
       video.classList.remove('mirror');
+      frame.classList.remove('mirror');
       canvas.classList.remove('mirror');
       await video.play();
     }
@@ -199,6 +204,7 @@ function stopAll() {
   video.srcObject = null;
   lastVideoTime = -1;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  frameCtx.clearRect(0, 0, frame.width, frame.height);
   setFrameState('');
   showHint('');
   showCenter('');
@@ -336,12 +342,15 @@ function setGoButton(label) {
 
 function loop() {
   rafId = requestAnimationFrame(loop);
-  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  if (video.readyState < 2 || video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
-  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (canvas.width !== vw || canvas.height !== vh) {
+    canvas.width = frame.width = vw;
+    canvas.height = frame.height = vh;
   }
+  frameCtx.drawImage(video, 0, 0, vw, vh);
+  if (!landmarker) return;
   const now = performance.now();
   const result = landmarker.detectForVideo(video, now);
   handleResult(result, now);
