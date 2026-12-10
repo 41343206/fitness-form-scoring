@@ -124,14 +124,16 @@ footer.bar { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   background: #000;
 }
 
-#video, #overlay {
+#video, #frame, #overlay {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-#video.mirror, #overlay.mirror { transform: scaleX(-1); }
+#video.mirror, #frame.mirror, #overlay.mirror { transform: scaleX(-1); }
+/* 畫面由 #frame 畫出（和骨架同一個尺寸），video 只當來源；不用 display:none，iOS 會停止解碼 */
+#video { opacity: 0; }
 
 #hud { position: absolute; inset: 0; pointer-events: none; }
 
